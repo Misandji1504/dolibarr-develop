@@ -1,0 +1,43 @@
+services:
+  # Base de données MySQL
+  db:
+    image: mysql:8.0
+    container_name: dolibarr_db
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: dolibarr
+      MYSQL_USER: dolibarr
+      MYSQL_PASSWORD: dolibarrpass
+    volumes:
+      - db_data:/var/lib/mysql
+    command: 
+      - --default-authentication-plugin=mysql_native_password
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+  # Application Dolibarr
+  app:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    container_name: dolibarr_app
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:80"  # Exposition directe - on enlève Nginx pour l'instant
+    volumes:
+      - dolibarr_documents:/var/www/html/documents
+      - dolibarr_conf:/var/www/html/conf
+    environment:
+      - DOLI_DB_HOST=db
+      - DOLI_DB_NAME=dolibarr
+      - DOLI_DB_USER=dolibarr
+      - DOLI_DB_PASSWORD=dolibarrpass
+
+volumes:
+  db_data:
+  dolibarr_documents:
+  dolibarr_conf:

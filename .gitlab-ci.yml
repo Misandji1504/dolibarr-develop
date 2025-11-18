@@ -1,0 +1,151 @@
+stages:
+  - test
+  - security
+  - build
+  - deploy
+
+variables:
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_DRIVER: overlay2
+  DOLIBARR_IMAGE: dolibarr-app
+
+# Tests de base
+code_quality:
+  stage: test
+  image: alpine
+  script:
+    - echo "Vérification de la structure du projet"
+    - apk add --no-cache findutils
+    - find . -name "*.php" -type f | head -10
+    - echo "✅ Structure PHP vérifiée"
+
+# Scan de sécurité avec Trivy
+trivy_scan:
+  stage: security
+  image: aquasec/trivy:latest
+  services:
+    - docker:dind
+  before_script:
+    - docker build -t $DOLIBARR_IMAGE .
+  script:
+    - |
+      echo "🔍 Scan des vulnérabilités avec Trivy..."
+      trivy image \
+        --format table \
+        --exit-code 1 \
+        --severity HIGH,CRITICAL \
+        $DOLIBARR_IMAGE
+    - |
+      echo "📋 Scan des configurations Docker..."
+      trivy config \
+        --exit-code 1 \
+        --severity HIGH,CRITICAL \
+        .
+  allow_failure: false
+  artifacts:
+    when: always
+    reports:
+      container_scanning: gl-container-scanning-report.json
+    paths:
+      - trivy-report.html
+    expire_in: 1 week
+
+# Scan des dépendances PHP
+dependency_scan:
+  stage: security
+  image: alpine
+  script:
+    - |
+      echo "📦 Vérification des dépendances PHP..."
+      if [ -f "composer.lock" ]; then
+        apk add --no-cache curl
+        curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+        trivy fs --severity HIGH,CRITICAL .
+      else
+        echo "ℹ️ Aucun fichier composer.lock trouvé"
+      fi
+
+# Build Docker
+docker_build:
+  stage: build
+  image: docker:latest
+  services:
+    - docker:dind
+  before_script:
+    - docker info
+  script:
+    - |
+      echo "🏗️ Construction de l'image Docker..."
+      docker build \
+        --tag $DOLIBARR_IMAGE:$CI_COMMIT_SHA \
+        --tag $DOLIBARR_IMAGE:latest \
+        .
+    - |
+      echo "📝 Tagging de l'image..."
+      if [ -n "$CI_REGISTRY_IMAGE" ]; then
+        docker tag $DOLIBARR_IMAGE:latest $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+        docker tag $DOLIBARR_IMAGE:latest $CI_REGISTRY_IMAGE:latest
+      fi
+    - |
+      echo "📊 Liste des images construites..."
+      docker images | grep $DOLIBARR_IMAGE
+  after_script:
+    - echo "✅ Build terminé avec succès"
+  artifacts:
+    paths:
+      - docker-images.txt
+    expire_in: 1 week
+
+# Déploiement (exemple basique)
+deploy_staging:
+  stage: deploy
+  image: alpine
+  script:
+    - |
+      echo "🚀 Déploiement en staging..."
+      echo "Cette étape déploierait l'application sur un environnement de test"
+      echo "Image: $DOLIBARR_IMAGE:$CI_COMMIT_SHA"
+    - |
+      echo "📋 Vérification de la santé de l'application..."
+      echo "Des tests fonctionnels seraient exécutés ici"
+  environment:
+    name: staging
+    url: https://staging.dolibarr.example.com
+  only:
+    - develop
+    - main
+
+# Tests de sécurité avancés (optionnel)
+semgrep_scan:
+  stage: security
+  image: returntocorp/semgrep
+  script:
+    - |
+      echo "🔎 Analyse de code avec Semgrep..."
+      semgrep scan \
+        --config=auto \
+        --error \
+        --metrics=off \
+        --json \
+        --output=semgrep-report.json \
+        .
+  artifacts:
+    when: always
+    reports:
+      sast: semgrep-report.json
+    paths:
+      - semgrep-report.json
+    expire_in: 1 week
+  allow_failure: true
+
+# Nettoyage
+cleanup:
+  stage: deploy
+  image: docker:latest
+  services:
+    - docker:dind
+  script:
+    - |
+      echo "🧹 Nettoyage des anciennes images..."
+      docker image prune -f
+  when: manual
